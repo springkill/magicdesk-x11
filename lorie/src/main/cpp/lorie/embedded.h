@@ -107,6 +107,11 @@ void lorieOutputBindDependents(LorieConnection*, uint32_t output, uint32_t windo
 void lorieConfigureShell(LorieConnection*, uint32_t owner, int width, int height);
 void loriePresentShell(LorieConnection*, uint32_t output, uint32_t window, uint32_t serial, LorieShellRect viewport);
 void lorieOutputResize(LorieConnection*, uint32_t output, uint32_t window, int width, int height);
+// Extends the root across several whole-screen outputs (window 0). Each presents the root
+// rectangle `monitor`, which becomes one RandR CRTC and output; the root is their bounding
+// box. An empty rectangle returns the output to presenting the whole root. Rectangles are
+// non-negative root coordinates; `primary` selects the RandR primary output.
+void lorieOutputMonitor(LorieConnection*, uint32_t output, LorieShellRect monitor, bool primary);
 // Finite coordinates normalized to content, excluding host letterboxing; clipped to [0,1]. Button 0 is motion.
 void lorieOutputPointer(LorieConnection*, uint32_t output, uint32_t window, float x, float y, uint16_t button, bool down);
 // Fractional wheel units, positive right/down; the X server emulates core wheel buttons.

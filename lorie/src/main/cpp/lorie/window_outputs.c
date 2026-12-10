@@ -14,6 +14,7 @@
 #include "window_placement.h"
 #include "window_size.h"
 #include "direct_input.h"
+#include "monitor_layout.h"
 
 extern ScreenPtr pScreenPtr;
 extern DeviceIntPtr lorieMouse, lorieKeyboard;
@@ -41,6 +42,9 @@ typedef struct OutputSelection {
     Bool familyPublished;
     LorieShellRect viewport;
     uint32_t presentation;
+    // Root rectangle this whole-screen output presents in an extended root; empty otherwise.
+    LorieShellRect monitor;
+    Bool primaryMonitor;
     int width, height;
     int contentWidth, contentHeight;
     uint8_t keys[32];
@@ -52,8 +56,12 @@ typedef struct OutputSelection {
 
 static OutputSelection* selections;
 static WindowImage* images;
+static Bool monitorsChanged;
 
 static Bool borrowed(OutputSelection* output) { return output->shell || output->parent; }
+static Bool monitored(OutputSelection* output) {
+    return !output->dead && !output->window && !borrowed(output) && !lorieMonitorEmpty(output->monitor);
+}
 static Bool separated(OutputSelection* output) {
     for (OutputSelection* child = selections; child; child = child->next)
         if (!child->dead && child->parent == output->id) return TRUE;
@@ -118,10 +126,13 @@ Bool lorieOutputPoint(uint32_t id, uint32_t xid, int x, int y, WindowPtr* select
         WindowPtr window = pScreenPtr->root;
         if (xid && dixLookupWindow(&window, xid, serverClient, DixReadAccess) != Success) return FALSE;
         *selected = window;
-        *rootX = lorieOutputAxis(x, window->drawable.x + (borrowed(output) ? output->viewport.left : 0),
-                borrowed(output) ? output->viewport.right - output->viewport.left : output->contentWidth);
-        *rootY = lorieOutputAxis(y, window->drawable.y + (borrowed(output) ? output->viewport.top : 0),
-                borrowed(output) ? output->viewport.bottom - output->viewport.top : output->contentHeight);
+        // A borrowed surface shows its viewport; a monitor shows its own part of the root.
+        Bool cropped = borrowed(output) || monitored(output);
+        LorieShellRect crop = borrowed(output) ? output->viewport : output->monitor;
+        *rootX = lorieOutputAxis(x, window->drawable.x + (cropped ? crop.left : 0),
+                cropped ? crop.right - crop.left : output->contentWidth);
+        *rootY = lorieOutputAxis(y, window->drawable.y + (cropped ? crop.top : 0),
+                cropped ? crop.bottom - crop.top : output->contentHeight);
         return TRUE;
     }
     return FALSE;
@@ -155,6 +166,7 @@ static void damageDestroyed(__unused DamagePtr damage, void* closure) {
 }
 
 static void releaseSelection(OutputSelection* output) {
+    if (monitored(output)) monitorsChanged = TRUE;
     for (OutputSelection* other = selections; other; other = other->next) {
         if (other->id == output->parent) other->changed = other->geometryPending = TRUE;
         if (other->parent == output->id) other->dead = other->changed = TRUE;
@@ -201,6 +213,7 @@ void lorieResetOutputs(void) {
     }
     for (WindowImage* image = images; image; image = image->next) image->used = FALSE;
     pruneImages();
+    monitorsChanged = FALSE;
 }
 
 void lorieOutputCommand(const lorieEvent* event) {
@@ -270,6 +283,17 @@ void lorieOutputCommand(const lorieEvent* event) {
         if (!borrowed(output) || !event->output.serial || v.left >= v.right || v.top >= v.bottom ||
                 v.left < -16384 || v.top < -16384 || v.right > 16384 || v.bottom > 16384) return;
         output->viewport = v; output->presentation = event->output.serial; output->changed = TRUE;
+        return;
+    }
+    if (event->output.operation == LORIE_OUTPUT_MONITOR) {
+        LorieShellRect v = event->output.viewport;
+        Bool primary = event->output.down != 0;
+        if (borrowed(output) || output->window || (!lorieMonitorEmpty(v) && !lorieMonitorValid(v))) return;
+        if (!memcmp(&v, &output->monitor, sizeof(v)) && output->primaryMonitor == primary) return;
+        output->monitor = v;
+        output->primaryMonitor = primary;
+        output->changed = TRUE;
+        monitorsChanged = TRUE;
         return;
     }
     if (event->output.operation == LORIE_OUTPUT_RESIZE) {
@@ -379,8 +403,29 @@ static void placeTransient(WindowPtr window, void* closure) {
     placement->bottom = max(placement->bottom, y + window->drawable.height);
 }
 
+// Monitors in output order; an output's resize no longer sizes an extended root.
+static void prepareMonitors(void) {
+    if (!monitorsChanged) return;
+    monitorsChanged = FALSE;
+    LorieShellRect rects[LORIE_MONITOR_LIMIT];
+    unsigned count = 0, primary = 0;
+    for (OutputSelection* output = selections; output && count < LORIE_MONITOR_LIMIT; output = output->next)
+        if (monitored(output)) {
+            if (output->primaryMonitor) primary = count;
+            rects[count++] = output->monitor;
+        }
+    Bool extended = lorieMonitorsActive();
+    lorieConfigureMonitors(rects, count, primary);
+    // Leaving extended mode: the remaining whole-screen views propose their sizes again.
+    if (extended && !lorieMonitorsActive())
+        for (OutputSelection* output = selections; output; output = output->next)
+            if (!output->dead && !output->window && !borrowed(output) && output->width > 0)
+                output->resizePending = TRUE;
+}
+
 void loriePrepareOutputs(void) {
     if (!pScreenPtr || !pScreenPtr->root) return;
+    prepareMonitors();
     for (OutputSelection* output = selections; output; output = output->next) {
         if ((!output->resizePending && !output->geometryPending) || output->dead || borrowed(output)) continue;
         Bool resize = output->resizePending;
@@ -389,7 +434,8 @@ void loriePrepareOutputs(void) {
         if (output->window && dixLookupWindow(&window, output->window,
                 serverClient, DixWriteAccess) != Success) continue;
         if (!output->window) {
-            if (resize) lorieConfigureNotify(output->width, output->height, lorieRefreshRate(), 0, NULL);
+            if (resize && !lorieMonitorsActive())
+                lorieConfigureNotify(output->width, output->height, lorieRefreshRate(), 0, NULL);
         } else {
             // The size owner proposes its Surface size; the X client keeps its
             // declared limits. Rendering and input aspect-fit the resulting canvas.
@@ -507,10 +553,15 @@ void loriePublishOutputs(struct lorie_shared_server_state* state) {
                 && !memcmp(output->layers, frame.layers, frame.count * sizeof(lorieEvent))) continue;
         output->layerCount = frame.count;
         memcpy(output->layers, frame.layers, frame.count * sizeof(lorieEvent));
+        Bool monitor = monitored(output);
         lorieEvent event = {.frame = {.t = EVENT_OUTPUT_FRAME, .output = output->id,
                 .window = output->window, .revision = ++output->revision,
-                .presentation = output->presentation, .viewport = output->viewport}};
-        if (frame.count) {
+                .presentation = output->presentation, .viewport = monitor ? output->monitor : output->viewport}};
+        if (frame.count && monitor) {
+            // The host sizes and letterboxes this view by its own monitor, not the whole root.
+            event.frame.width = output->monitor.right - output->monitor.left;
+            event.frame.height = output->monitor.bottom - output->monitor.top;
+        } else if (frame.count) {
             event.frame.width = window->drawable.width;
             event.frame.height = window->drawable.height;
             for (unsigned i = 0; i < frame.count; i++) {

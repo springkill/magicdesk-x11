@@ -29,6 +29,12 @@ extern "C" {
 struct lorie_shared_server_state;
 
 void lorieConfigureNotify(int width, int height, int framerate, size_t name_size, char* name);
+// Extended root: one RandR CRTC and output per valid rectangle, the root their bounding box.
+// No rectangle returns to the single root output. Rectangles are copied.
+void lorieConfigureMonitors(const LorieShellRect* rects, unsigned count, unsigned primary);
+void lorieApplyMonitors(void);
+bool lorieMonitorsActive(void);
+void lorieMonitorDpiChanged(void);
 int lorieRefreshRate(void);
 void lorieSetRefreshRate(int hz);
 void lorieSetStylusEnabled(Bool enabled);

@@ -246,5 +246,26 @@ int main(void) {
     release(pending); selectionFinished(pending, FALSE);
     assert(!dragDropPending && !dragTarget && lastData.operation == LORIE_DATA_FINISH && !lastData.x);
     puts("XDND waits for pending selection data and renegotiates by completion, never by delay: ok");
+
+    // Each monitor of an extended root maps its view onto its own rectangle.
+    static OutputSelection left, right;
+    left.id = 10; left.contentWidth = 3840; left.contentHeight = 1080;
+    left.monitor = (LorieShellRect){0, 0, 1920, 1080}; left.next = &right;
+    right.id = 11; right.contentWidth = 3840; right.contentHeight = 1080;
+    right.monitor = (LorieShellRect){1920, 0, 3840, 1080};
+    selections = &left;
+    WindowPtr selected = NULL;
+    int rootX = -1, rootY = -1;
+    assert(lorieOutputPoint(right.id, 0, 0, 0, &selected, &rootX, &rootY));
+    assert(selected == &root && rootX == 1920 && rootY == 0);
+    assert(lorieOutputPoint(right.id, 0, 10000, 10000, &selected, &rootX, &rootY));
+    assert(rootX == 3839 && rootY == 1079);
+    assert(lorieOutputPoint(left.id, 0, 10000, 0, &selected, &rootX, &rootY));
+    assert(rootX == 1919);
+    // Without a monitor, the whole-screen view spans the complete root content.
+    right.monitor = (LorieShellRect){0};
+    assert(lorieOutputPoint(right.id, 0, 10000, 0, &selected, &rootX, &rootY));
+    assert(rootX == 3839);
+    puts("extended-root monitors map input onto their own rectangles: ok");
     return 0;
 }

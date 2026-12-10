@@ -30,6 +30,12 @@ void loriePresentShell(LorieConnection* c, uint32_t output, uint32_t window, uin
 void lorieOutputResize(LorieConnection* c, uint32_t output, uint32_t window, int width, int height) {
     send(c, LORIE_OUTPUT_RESIZE, output, window, width, height);
 }
+void lorieOutputMonitor(LorieConnection* c, uint32_t output, LorieShellRect monitor, bool primary) {
+    LorieOutputCommand command{};
+    command.operation = LORIE_OUTPUT_MONITOR; command.output = output; command.window = 0;
+    command.down = primary; command.viewport = monitor;
+    lorieSendOutputCommand(c, &command);
+}
 static int32_t coordinate(float value) {
     return (int32_t)std::floor((double)(std::clamp(value, 0.f, 1.f) * 10000.f) + .5);
 }

@@ -30,6 +30,8 @@ timeout 15 "$work/output-commands"
 timeout 15 "$work/fullscreen"
 "$cc" -std=c11 -O2 -Wall -Wextra -UNDEBUG "$root/examples/window-placement-test.c" -o "$work/placement"
 timeout 15 "$work/placement"
+"$cc" -std=c11 -O2 -Wall -Wextra -UNDEBUG "$root/examples/monitor-layout-test.c" -o "$work/monitor-layout"
+timeout 15 "$work/monitor-layout"
 "$cc" -std=gnu11 -O2 -Wall -Wextra -UNDEBUG \
     -I"$work" -I"$root/examples/host-config" -I"$src/xserver/include" -I"$src/xserver/Xext" \
     -I"$src/xserver/Xi" -I"$src/xorgproto/include" -I"$src/pixman/pixman" \

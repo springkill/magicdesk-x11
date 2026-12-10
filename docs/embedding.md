@@ -383,6 +383,20 @@ lifecycle. It must not conflate an Android display ID, output ID and XID. Only
 one owner should request whole-screen geometry when multiple outputs select
 XID zero.
 
+An extended X screen spans several host displays. `lorieOutputMonitor` assigns a
+whole-screen output one monitor rectangle in root pixels and marks one output as
+primary. While any whole-screen output has a monitor, the root is the bounding
+box of all monitors, and output resize requests no longer size it. RandR
+reports one CRTC and output per monitor: slot 0 reuses the root CRTC/output and
+later slots are created on first use as `MAGICDESK-n`, then kept disconnected
+while unused. Each monitor's frames carry its rectangle as the viewport and its
+own size as the frame size; pointer coordinates map onto that rectangle. An
+empty rectangle, or releasing the output, removes the monitor. When the last
+monitor goes, the remaining whole-screen outputs propose their sizes again.
+At most four monitors are supported, each within 16384 pixels.
+`examples/monitor-layout-test.c` checks the bounds and millimetre arithmetic,
+and `output-input-test.c` checks monitor input mapping.
+
 Cursor shape changes use the optional `cursor` callback for the output that last
 delivered pointer input. The callback borrows straight ARGB pixels only for its
 duration, together with a content-pixel hotspot, or reports hidden/default.

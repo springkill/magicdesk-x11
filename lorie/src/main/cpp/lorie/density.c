@@ -93,8 +93,7 @@ void lorieDensityInit(void) {
         }
     }
     publish();
-    RROutputPtr output = RRFirstOutput(pScreenPtr);
-    if (output) RROutputSetPhysicalSize(output, pScreenPtr->mmWidth, pScreenPtr->mmHeight);
+    lorieMonitorDpiChanged();
     if (settingsWindow) {
         xEvent event = {0};
         event.u.u.type = ClientMessage;
@@ -118,8 +117,7 @@ void lorieSetDpi(int dpi) {
     monitorResolution = dpi;
     pScreenPtr->mmWidth = max(1, pScreenPtr->width * 25.4 / dpi);
     pScreenPtr->mmHeight = max(1, pScreenPtr->height * 25.4 / dpi);
-    RROutputPtr output = RRFirstOutput(pScreenPtr);
-    if (output) RROutputSetPhysicalSize(output, pScreenPtr->mmWidth, pScreenPtr->mmHeight);
+    lorieMonitorDpiChanged();
     RRScreenSizeNotify(pScreenPtr);
     publish();
 }

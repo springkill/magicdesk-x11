@@ -135,11 +135,13 @@ void Renderer::drawOutputs() {
         void* pass = graphics->begin(graphicsDevice, target, clear, false);
         bool ok = pass != nullptr;
         bool complete = frame.width && frame.height && draw.layerCount;
-        int contentWidth = frame.presentation ? frame.viewport.right - frame.viewport.left : frame.width;
-        int contentHeight = frame.presentation ? frame.viewport.bottom - frame.viewport.top : frame.height;
+        // A borrowed surface's presentation or a monitor of an extended root shows one rectangle.
+        bool cropped = frame.viewport.right > frame.viewport.left && frame.viewport.bottom > frame.viewport.top;
+        int contentWidth = cropped ? frame.viewport.right - frame.viewport.left : frame.width;
+        int contentHeight = cropped ? frame.viewport.bottom - frame.viewport.top : frame.height;
         if (ok && contentWidth > 0 && contentHeight > 0) {
-            int originX = frame.presentation ? frame.viewport.left : 0;
-            int originY = frame.presentation ? frame.viewport.top : 0;
+            int originX = cropped ? frame.viewport.left : 0;
+            int originY = cropped ? frame.viewport.top : 0;
             float scale = (float)width / contentWidth;
             if ((float)height / contentHeight < scale) scale = (float)height / contentHeight;
             float left = (width - scale * contentWidth) / 2, top = (height - scale * contentHeight) / 2;

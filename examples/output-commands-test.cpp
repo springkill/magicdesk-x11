@@ -83,5 +83,10 @@ int main() {
     lorieOutputTouch(owner, 8, 12, 32, LORIE_TOUCH_BEGIN, 0, 0, 1);
     lorieOutputTablet(owner, 8, 12, false, true, 0, 0, 1, NAN, 0, 1);
     assert(count == 24);
+    lorieOutputMonitor(owner, 9, {3840, 600, 6240, 2296}, true);
+    assert(commands[24].operation == LORIE_OUTPUT_MONITOR && commands[24].output == 9 && commands[24].window == 0);
+    assert(commands[24].viewport.left == 3840 && commands[24].viewport.bottom == 2296 && commands[24].down);
+    lorieOutputMonitor(owner, 9, {}, false);
+    assert(count == 26 && commands[25].viewport.right == 0 && !commands[25].down);
     puts("Semantic output commands preserve ordering, IDs, coordinates and state acknowledgements");
 }

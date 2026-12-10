@@ -41,6 +41,7 @@
 #include "window_model.h"
 #include "dma_copy.h"
 #include "screen_mode.h"
+#include "monitor_layout.h"
 #include "vidmode.h"
 
 #define DRM_FORMAT_MOD_LINEAR 0
@@ -487,11 +488,14 @@ static Bool lorieCreateScreenResources(ScreenPtr pScreen) {
     return TRUE;
 }
 
+static void lorieMonitorsForget(void);
+
 static Bool lorieCloseScreen(ScreenPtr pScreen) {
     lorieSetGpuDoneFd(-1);
     lorieDataShutdown();
     lorieDensityReset();
     lorieResetOutputs();
+    lorieMonitorsForget();
     pScreenPtr = NULL;
     pScreen->DestroyPixmap(pScreen->devPrivate);
     pScreen->devPrivate = NULL;
@@ -538,6 +542,10 @@ static int lorieSetPixmapVisitWindow(WindowPtr window, void *data) {
     return WT_DONTWALKCHILDREN;
 }
 
+// Slot 0 of the monitor layout: RandR's first CRTC and output.
+static RRCrtcPtr rootCrtc;
+static RROutputPtr rootOutput;
+
 static Bool lorieRRScreenSetSize(ScreenPtr pScreen, CARD16 width, CARD16 height, unused CARD32 mmWidth, unused CARD32 mmHeight) {
     PixmapPtr oldPixmap, newPixmap;
     BoxRec box = { 0, 0, width, height };
@@ -554,8 +562,8 @@ static Bool lorieRRScreenSetSize(ScreenPtr pScreen, CARD16 width, CARD16 height,
     pScreen->root->drawable.height = pvfb->root.height = pScreen->height = height;
     pScreen->mmWidth = ((double) (width)) * 25.4 / monitorResolution;
     pScreen->mmHeight = ((double) (height)) * 25.4 / monitorResolution;
-    RROutputPtr output = RRFirstOutput(pScreen);
-    if (output) RROutputSetPhysicalSize(output, pScreen->mmWidth, pScreen->mmHeight);
+    if (rootOutput && !lorieMonitorsActive())
+        RROutputSetPhysicalSize(rootOutput, pScreen->mmWidth, pScreen->mmHeight);
 
     oldPixmap = pScreen->GetScreenPixmap(pScreen);
     newPixmap = pScreen->CreatePixmap(pScreen, width, height, pScreen->rootDepth, CREATE_PIXMAP_USAGE_LORIEBUFFER_BACKED);
@@ -605,6 +613,9 @@ static Bool lorieRRGetInfo(unused ScreenPtr pScreen, Rotation *rotations) {
     return TRUE;
 }
 
+// The server's initial CRTC and output. Further monitors reuse them as their first slot;
+// the root output alone carries the renameable 1024-byte name.
+
 static Bool lorieRandRInit(ScreenPtr pScreen) {
     rrScrPrivPtr pScrPriv;
     RROutputPtr output;
@@ -633,6 +644,8 @@ static Bool lorieRandRInit(ScreenPtr pScreen) {
         || !RROutputSetConnection(output, RR_Connected)
         || !RRCrtcNotify(crtc, mode, 0, 0, RR_Rotate_0, NULL, 1, &output))
         return FALSE;
+    rootCrtc = crtc;
+    rootOutput = output;
     return TRUE;
 }
 
@@ -710,7 +723,7 @@ void lorieSetRefreshRate(int hz) {
 
 void lorieConfigureNotify(int width, int height, int framerate, size_t name_size, char* name) {
     ScreenPtr pScreen = pScreenPtr;
-    RROutputPtr output = RRFirstOutput(pScreen);
+    RROutputPtr output = rootOutput;
     framerate = framerate ? framerate : 30;
 
     if (output && name) {
@@ -723,6 +736,16 @@ void lorieConfigureNotify(int width, int height, int framerate, size_t name_size
         output->nameLength = strlen(output->name);
     }
 
+    // Monitors own the extended root's size; a single output's request only changes the rate.
+    if (lorieMonitorsActive()) {
+        if (framerate != pvfb->root.framerate) {
+            pvfb->root.framerate = framerate;
+            pvfb->vblank_interval = 1000000 / pvfb->root.framerate;
+            lorieApplyMonitors();
+        }
+        return;
+    }
+
     if (output && width && height && (pScreen->width != width || pScreen->height != height || pvfb->root.framerate != framerate)) {
         CARD32 mmWidth, mmHeight;
         RRModePtr mode = lorieCvt(width, height, framerate);
@@ -730,13 +753,127 @@ void lorieConfigureNotify(int width, int height, int framerate, size_t name_size
         mmWidth = ((double) (mode->mode.width)) * 25.4 / monitorResolution;
         mmHeight = ((double) (mode->mode.height)) * 25.4 / monitorResolution;
         RROutputSetModes(output, &mode, 1, 0);
-        RRCrtcNotify(RRFirstEnabledCrtc(pScreen), mode, 0, 0, RR_Rotate_0, NULL, 1, &output);
+        RRCrtcNotify(rootCrtc, mode, 0, 0, RR_Rotate_0, NULL, 1, &output);
         RRScreenSizeSet(pScreen, mode->mode.width, mode->mode.height, mmWidth, mmHeight);
 
         log(VERBOSE, "New reported framerate is %d", framerate);
         pvfb->root.framerate = framerate;
         pvfb->vblank_interval = 1000000 / pvfb->root.framerate;
     }
+}
+
+static LorieShellRect monitorRects[LORIE_MONITOR_LIMIT];
+static unsigned monitorCount, monitorPrimary;
+static RRCrtcPtr monitorCrtcs[LORIE_MONITOR_LIMIT];
+static RROutputPtr monitorOutputs[LORIE_MONITOR_LIMIT];
+
+bool lorieMonitorsActive(void) { return monitorCount > 0; }
+
+// Slot 0 is the root CRTC and output. Later slots are created on first use and kept
+// disconnected while unused, as a GPU keeps an unplugged connector.
+static Bool lorieMonitorSlot(ScreenPtr screen, unsigned index) {
+    if (monitorOutputs[index]) return TRUE;
+    if (!index) {
+        if (!rootCrtc || !rootOutput) return FALSE;
+        monitorCrtcs[0] = rootCrtc;
+        monitorOutputs[0] = rootOutput;
+        return TRUE;
+    }
+    char name[32];
+    snprintf(name, sizeof name, "MAGICDESK-%u", index + 1);
+    RRCrtcPtr crtc = RRCrtcCreate(screen, NULL);
+    if (!crtc || !RRCrtcGammaSetSize(crtc, 256)) return FALSE;
+    RROutputPtr output = RROutputCreate(screen, name, strlen(name), NULL);
+    if (!output || !RROutputSetClones(output, NULL, 0) || !RROutputSetCrtcs(output, &crtc, 1)) return FALSE;
+    monitorCrtcs[index] = crtc;
+    monitorOutputs[index] = output;
+    return TRUE;
+}
+
+static void lorieMonitorPrimary(rrScrPrivPtr priv, RROutputPtr output) {
+    if (priv->primaryOutput == output) return;
+    if (priv->primaryOutput) RROutputChanged(priv->primaryOutput, 0);
+    priv->primaryOutput = output;
+    if (output) RROutputChanged(output, 0);
+    priv->layoutChanged = TRUE;
+}
+
+void lorieApplyMonitors(void) {
+    ScreenPtr screen = pScreenPtr;
+    if (!screen || !screen->root || !rootCrtc) return;
+    rrScrPrivPtr priv = rrGetScrPriv(screen);
+    int framerate = pvfb->root.framerate ? pvfb->root.framerate : 60;
+    unsigned active = 0;
+    for (unsigned i = 0; i < monitorCount; i++) {
+        LorieShellRect rect = monitorRects[i];
+        int width = rect.right - rect.left, height = rect.bottom - rect.top;
+        RRModePtr mode = lorieMonitorSlot(screen, i) ? lorieCvt(width, height, framerate) : NULL;
+        if (!mode) break;
+        RROutputPtr output = monitorOutputs[i];
+        RROutputSetModes(output, &mode, 1, 0);
+        RROutputSetConnection(output, RR_Connected);
+        RROutputSetPhysicalSize(output, lorieMonitorMillimetres(width, monitorResolution),
+                lorieMonitorMillimetres(height, monitorResolution));
+        RRCrtcNotify(monitorCrtcs[i], mode, rect.left, rect.top, RR_Rotate_0, NULL, 1, &output);
+        active++;
+    }
+    for (unsigned i = active ? active : 1; i < LORIE_MONITOR_LIMIT; i++) {
+        if (!monitorOutputs[i]) continue;
+        RRCrtcNotify(monitorCrtcs[i], NULL, 0, 0, RR_Rotate_0, NULL, 0, NULL);
+        RROutputSetModes(monitorOutputs[i], NULL, 0, 0);
+        RROutputSetConnection(monitorOutputs[i], RR_Disconnected);
+    }
+    monitorCount = active;
+    lorieMonitorPrimary(priv, active > 1 ? monitorOutputs[monitorPrimary < active ? monitorPrimary : 0] : NULL);
+    int width = screen->width, height = screen->height;
+    if (active) lorieMonitorBounds(monitorRects, active, &width, &height);
+    else {
+        // Back to one output: it shows the whole root until its viewer proposes a size.
+        RRModePtr mode = lorieCvt(width, height, framerate);
+        if (mode) {
+            RROutputSetModes(rootOutput, &mode, 1, 0);
+            RRCrtcNotify(rootCrtc, mode, 0, 0, RR_Rotate_0, NULL, 1, &rootOutput);
+        }
+        RROutputSetPhysicalSize(rootOutput, screen->mmWidth, screen->mmHeight);
+    }
+    if (width != screen->width || height != screen->height)
+        RRScreenSizeSet(screen, width, height, lorieMonitorMillimetres(width, monitorResolution),
+                lorieMonitorMillimetres(height, monitorResolution));
+    RRTellChanged(screen);
+}
+
+void lorieConfigureMonitors(const LorieShellRect* rects, unsigned count, unsigned primary) {
+    if (count > LORIE_MONITOR_LIMIT) count = LORIE_MONITOR_LIMIT;
+    unsigned valid = 0;
+    monitorPrimary = 0;
+    for (unsigned i = 0; i < count; i++)
+        if (lorieMonitorValid(rects[i])) {
+            if (i == primary) monitorPrimary = valid;
+            monitorRects[valid++] = rects[i];
+        }
+    monitorCount = valid;
+    lorieApplyMonitors();
+}
+
+// RandR frees its CRTCs and outputs with the screen.
+static void lorieMonitorsForget(void) {
+    memset(monitorCrtcs, 0, sizeof(monitorCrtcs));
+    memset(monitorOutputs, 0, sizeof(monitorOutputs));
+    monitorCount = monitorPrimary = 0;
+    rootCrtc = NULL;
+    rootOutput = NULL;
+}
+
+/** Each output's millimetres at a new DPI: the monitors' own sizes, or the whole root. */
+void lorieMonitorDpiChanged(void) {
+    if (!lorieMonitorsActive()) {
+        if (rootOutput) RROutputSetPhysicalSize(rootOutput, pScreenPtr->mmWidth, pScreenPtr->mmHeight);
+        return;
+    }
+    for (unsigned i = 0; i < monitorCount; i++)
+        RROutputSetPhysicalSize(monitorOutputs[i],
+                lorieMonitorMillimetres(monitorRects[i].right - monitorRects[i].left, monitorResolution),
+                lorieMonitorMillimetres(monitorRects[i].bottom - monitorRects[i].top, monitorResolution));
 }
 
 void InitOutput(ScreenInfo * screen_info, int argc, char **argv) {
