@@ -398,6 +398,9 @@ succeeds only if it keeps a monitor's CRTC, output, position and size, and clien
 cannot resize the root. A guest display manager restoring a saved layout therefore
 fails instead of moving monitors away from the displays that show them.
 At most four monitors are supported, each within 16384 pixels.
+RandR's CRTC confinement keeps the pointer on the monitors: motion toward a gap
+in the bounding box stops at the edge of the monitor it leaves, while monitors
+that touch let it pass.
 `examples/monitor-layout-test.c` checks the bounds and millimetre arithmetic,
 and `output-input-test.c` checks monitor input mapping.
 
@@ -412,6 +415,20 @@ messages. The connection reads fragmented payloads into a reusable bounded
 buffer. Releasing the selected output drops cursor ownership. The renderer
 does not draw a cursor: the host replaces its existing pointer, scales it with
 the content and resets it on disconnect or output release.
+
+`lorieOutputPointerCapture` reports that the host captured the pointer for an
+output, as Android pointer capture does. While any output is captured, the X
+server draws the core pointer's cursor into the root with misprite: every
+output that crops the root, such as each monitor of an extended screen, shows
+the cursor where it is, and a relative pointer crosses monitors inside the X
+server. The host shows no pointer of its own there. A captured output moves the
+pointer only through `lorieOutputRelative`, whose content-normalized motion is
+scaled by the content the output presents (its monitor, viewport or window) and
+accelerated by the X server; the coordinates of its pointer and scroll events
+are ignored, so buttons and the wheel act at the current pointer. Releasing
+the capture, the output or its window returns the pointer to absolute host
+input and the host cursor. misprite stays installed and draws nothing while no
+output is captured.
 
 `examples/content-window.c` is a GTK clipboard/XDND fixture for text, HTML, PNG
 and files, including a 700,000-byte INCR text selection. Build it with

@@ -24,6 +24,7 @@
 #include "fb.h"
 #include "inputstr.h"
 #include "mipointer.h"
+#include "mipointrst.h"
 #include "micmap.h"
 #include "miline.h"
 #include "shmint.h"
@@ -357,18 +358,72 @@ static Bool lorieCursorFromMouse(DeviceIntPtr pDev) {
     return !pDev || GetMaster(pDev, MASTER_POINTER) == inputInfo.pointer;
 }
 
-static void lorieSetCursor(DeviceIntPtr pDev, unused ScreenPtr pScr, CursorPtr cursor, unused int x, unused int y) {
-    if (lorieCursorFromMouse(pDev)) lorieCursorSet(cursor);
+/*
+ * The host draws the pointer, except while Android pointer capture makes motion relative:
+ * then misprite draws the core pointer's cursor into the root, so every monitor that
+ * crops the root shows it wherever relative motion took it. misprite is always installed;
+ * it is only given a cursor while software drawing is on.
+ */
+static miPointerSpriteFuncPtr lorieSoftwareSprite;
+static Bool lorieSoftwareCursor;
+static CursorPtr lorieSpriteCursor;
+
+static Bool lorieRealizeCursor(DeviceIntPtr pDev, ScreenPtr pScr, CursorPtr cursor) {
+    return lorieSoftwareSprite->RealizeCursor(pDev, pScr, cursor);
+}
+
+static Bool lorieUnrealizeCursor(DeviceIntPtr pDev, ScreenPtr pScr, CursorPtr cursor) {
+    return lorieSoftwareSprite->UnrealizeCursor(pDev, pScr, cursor);
+}
+
+static void lorieSetCursor(DeviceIntPtr pDev, ScreenPtr pScr, CursorPtr cursor, int x, int y) {
+    Bool core = lorieCursorFromMouse(pDev);
+    if (core) {
+        lorieCursorSet(cursor);
+        lorieSpriteCursor = cursor;
+    }
+    lorieSoftwareSprite->SetCursor(pDev, pScr, core && lorieSoftwareCursor ? cursor : NullCursor, x, y);
+}
+
+static void lorieMoveCursor(DeviceIntPtr pDev, ScreenPtr pScr, int x, int y) {
+    if (lorieSoftwareCursor && lorieCursorFromMouse(pDev)) lorieSoftwareSprite->MoveCursor(pDev, pScr, x, y);
+}
+
+static Bool lorieDeviceCursorInitialize(DeviceIntPtr pDev, ScreenPtr pScr) {
+    return lorieSoftwareSprite->DeviceCursorInitialize(pDev, pScr);
+}
+
+static void lorieDeviceCursorCleanup(DeviceIntPtr pDev, ScreenPtr pScr) {
+    lorieSoftwareSprite->DeviceCursorCleanup(pDev, pScr);
 }
 
 static miPointerSpriteFuncRec loriePointerSpriteFuncs = {
-    .RealizeCursor = TrueNoop,
-    .UnrealizeCursor = TrueNoop,
+    .RealizeCursor = lorieRealizeCursor,
+    .UnrealizeCursor = lorieUnrealizeCursor,
     .SetCursor = lorieSetCursor,
-    .MoveCursor = VoidNoop,
-    .DeviceCursorInitialize = TrueNoop,
-    .DeviceCursorCleanup = VoidNoop
+    .MoveCursor = lorieMoveCursor,
+    .DeviceCursorInitialize = lorieDeviceCursorInitialize,
+    .DeviceCursorCleanup = lorieDeviceCursorCleanup
 };
+
+void lorieCursorSoftware(Bool on) {
+    if (lorieSoftwareCursor == on) return;
+    lorieSoftwareCursor = on;
+    DeviceIntPtr pointer = inputInfo.pointer;
+    if (!lorieSoftwareSprite || !pScreenPtr || !pointer) return;
+    int x, y;
+    miPointerGetPosition(pointer, &x, &y);
+    lorieSoftwareSprite->SetCursor(pointer, pScreenPtr, on ? lorieSpriteCursor : NullCursor, x, y);
+}
+
+/* misprite installs itself as the pointer's sprite; the host-or-software choice wraps it. */
+static Bool lorieCursorInit(ScreenPtr pScreen, miPointerScreenFuncPtr screenFuncs) {
+    if (!miDCInitialize(pScreen, screenFuncs)) return FALSE;
+    miPointerScreenPtr pointer = dixLookupPrivate(&pScreen->devPrivates, miPointerScreenKey);
+    lorieSoftwareSprite = pointer->spriteFuncs;
+    pointer->spriteFuncs = &loriePointerSpriteFuncs;
+    return TRUE;
+}
 
 static miPointerScreenFuncRec loriePointerCursorFuncs = {
     .CursorOffScreen = FalseNoop,
@@ -702,7 +757,7 @@ static Bool lorieScreenInit(ScreenPtr pScreen, unused int argc, unused char **ar
           || !fbPictureInit(pScreen, 0, 0)
           || !exaDriverInit(pScreen, &lorieExa)
           || !lorieRandRInit(pScreen)
-          || !miPointerInitialize(pScreen, &loriePointerSpriteFuncs, &loriePointerCursorFuncs, TRUE)
+          || !lorieCursorInit(pScreen, &loriePointerCursorFuncs)
           || !fbCreateDefColormap(pScreen)
           || !present_screen_init(pScreen, &loriePresentInfo))
         return FALSE;

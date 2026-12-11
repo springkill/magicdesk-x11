@@ -54,6 +54,8 @@ void lorieCursorSet(struct _Cursor* cursor);
 void lorieCursorSelect(uint32_t output, uint32_t window);
 void lorieCursorRelease(uint32_t output);
 void lorieCursorPublish(void);
+// While on, the X server draws the cursor into the root; the host shows none.
+void lorieCursorSoftware(Bool on);
 void lorieSendSyncReply(uint32_t serial);
 
 __unused void rendererTestCapabilities(int* legacy_drawing, int* gpu_present_disabled);

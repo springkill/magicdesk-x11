@@ -45,6 +45,8 @@ typedef struct OutputSelection {
     // Root rectangle this whole-screen output presents in an extended root; empty otherwise.
     LorieShellRect monitor;
     Bool primaryMonitor;
+    // Android holds pointer capture for this output: its motion is relative.
+    Bool captured;
     int width, height;
     int contentWidth, contentHeight;
     uint8_t keys[32];
@@ -66,6 +68,14 @@ static Bool separated(OutputSelection* output) {
     for (OutputSelection* child = selections; child; child = child->next)
         if (!child->dead && child->parent == output->id) return TRUE;
     return FALSE;
+}
+
+// The X server draws the cursor while any output's pointer is captured: the host hides its own.
+static void updateCapture(void) {
+    Bool captured = FALSE;
+    for (OutputSelection* output = selections; output; output = output->next)
+        captured |= !output->dead && output->captured;
+    lorieCursorSoftware(captured);
 }
 
 static void outputKey(OutputSelection* output, int key, Bool down) {
@@ -153,7 +163,9 @@ void lorieOutputWindowDestroyed(XID id) {
             lorieCursorRelease(output->id);
             output->dead = TRUE;
             output->changed = TRUE;
+            output->captured = FALSE;
         }
+    updateCapture();
     for (WindowImage* image = images; image; image = image->next)
         if (image->window == id) image->redirected = FALSE;
 }
@@ -173,6 +185,7 @@ static void releaseSelection(OutputSelection* output) {
     }
     releaseInput(output);
     lorieCursorRelease(output->id);
+    output->captured = FALSE;
     if (output->ownsSize) for (OutputSelection* other = selections; other; other = other->next) {
         if (other != output && !other->dead && !borrowed(other) && other->window == output->window && other->width > 0) {
             other->ownsSize = TRUE;
@@ -181,6 +194,7 @@ static void releaseSelection(OutputSelection* output) {
         }
     }
     free(output);
+    updateCapture();
 }
 
 static void pruneImages(void) {
@@ -296,6 +310,12 @@ void lorieOutputCommand(const lorieEvent* event) {
         monitorsChanged = TRUE;
         return;
     }
+    if (event->output.operation == LORIE_OUTPUT_CAPTURE) {
+        if (output->captured == (event->output.down != 0)) return;
+        output->captured = event->output.down != 0;
+        updateCapture();
+        return;
+    }
     if (event->output.operation == LORIE_OUTPUT_RESIZE) {
         if (borrowed(output)) return;
         if (event->output.x < 1 || event->output.y < 1 ||
@@ -339,6 +359,20 @@ void lorieOutputCommand(const lorieEvent* event) {
         lorieCursorSelect(output->id, output->window);
         lorieDirectInput(output->id, &event->output, x, y);
         lorieDataPointer(output->id, output->window, 1, lorieDirectInputPressed(output->id));
+    } else if (event->output.operation == LORIE_OUTPUT_RELATIVE) {
+        float h = event->output.horizontal, v = event->output.vertical;
+        if (!output->captured || !isfinite(h) || !isfinite(v) || fabsf(h) > 1 || fabsf(v) > 1) return;
+        // Normalized to the content this output presents: its monitor, viewport or window.
+        Bool cropped = borrowed(output) || monitored(output);
+        LorieShellRect crop = borrowed(output) ? output->viewport : output->monitor;
+        ValuatorMask mask;
+        valuator_mask_zero(&mask);
+        valuator_mask_set_double(&mask, 0, lorieRelativePixels(h,
+                cropped ? crop.right - crop.left : output->contentWidth));
+        valuator_mask_set_double(&mask, 1, lorieRelativePixels(v,
+                cropped ? crop.bottom - crop.top : output->contentHeight));
+        lorieCursorSelect(output->id, output->window);
+        QueuePointerEvents(lorieMouse, MotionNotify, 0, POINTER_RELATIVE | POINTER_ACCELERATE, &mask);
     } else if (event->output.operation == LORIE_OUTPUT_POINTER || event->output.operation == LORIE_OUTPUT_SCROLL) {
         if (event->output.operation == LORIE_OUTPUT_POINTER)
             lorieDataPointer(output->id, output->window, event->output.detail, event->output.down);
@@ -347,9 +381,12 @@ void lorieOutputCommand(const lorieEvent* event) {
         int x, y;
         if (!lorieOutputPoint(output->id, output->window, event->output.x, event->output.y, &window, &x, &y)) return;
         lorieCursorSelect(output->id, output->window);
-        valuator_mask_set_double(&mask, 0, x);
-        valuator_mask_set_double(&mask, 1, y);
-        QueuePointerEvents(lorieMouse, MotionNotify, 0, POINTER_ABSOLUTE | POINTER_SCREEN | POINTER_NORAW, &mask);
+        // A captured pointer stays where relative motion left it; buttons and wheel act there.
+        if (!output->captured) {
+            valuator_mask_set_double(&mask, 0, x);
+            valuator_mask_set_double(&mask, 1, y);
+            QueuePointerEvents(lorieMouse, MotionNotify, 0, POINTER_ABSOLUTE | POINTER_SCREEN | POINTER_NORAW, &mask);
+        }
         if (event->output.operation == LORIE_OUTPUT_SCROLL) {
             float h = event->output.horizontal, v = event->output.vertical;
             if (!isfinite(h) || !isfinite(v) || fabsf(h) > 32 || fabsf(v) > 32) return;

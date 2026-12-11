@@ -38,5 +38,9 @@ int main(void) {
     assert(lorieWindowRole(0, 0, 1, 0, 0) == LORIE_WINDOW_APPLICATION);
     assert(lorieWindowRole(0, 0, 0, 1, 0) == LORIE_WINDOW_APPLICATION);
     assert(lorieWindowRole(0, 0, 0, 0, 1) == LORIE_WINDOW_APPLICATION);
+    /* A 4K monitor: a tenth of its width is 384 root pixels; nothing scales from no content. */
+    assert(lorieRelativePixels(.1f, 3840) > 383.99 && lorieRelativePixels(.1f, 3840) < 384.01);
+    assert(lorieRelativePixels(-.5f, 2160) == -1080);
+    assert(lorieRelativePixels(.5f, 0) == 0 && lorieRelativePixels(.5f, -4) == 0);
     return 0;
 }

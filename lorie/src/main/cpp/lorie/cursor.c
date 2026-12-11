@@ -3,7 +3,8 @@
 #include <servermd.h>
 #include "lorie.h"
 
-// X-thread state only. Android draws the pointer; no renderer mutex or motion stream is needed.
+// X-thread state only. Android draws the pointer, or misprite draws it into the root while an
+// output's pointer is captured; neither needs a renderer mutex or a motion stream.
 static LorieCursorInfo cursorInfo;
 static uint32_t cursorPixels[LORIE_CURSOR_SIZE_LIMIT * LORIE_CURSOR_SIZE_LIMIT];
 static uint32_t cursorOutput, cursorWindow;

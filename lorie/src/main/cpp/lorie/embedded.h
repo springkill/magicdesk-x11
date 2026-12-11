@@ -114,6 +114,13 @@ void lorieOutputResize(LorieConnection*, uint32_t output, uint32_t window, int w
 void lorieOutputMonitor(LorieConnection*, uint32_t output, LorieShellRect monitor, bool primary);
 // Finite coordinates normalized to content, excluding host letterboxing; clipped to [0,1]. Button 0 is motion.
 void lorieOutputPointer(LorieConnection*, uint32_t output, uint32_t window, float x, float y, uint16_t button, bool down);
+// While captured, the output's pointer is relative: absolute coordinates of its pointer and
+// scroll events no longer move the X pointer, and the X server draws the cursor into the
+// root it presents. Release restores absolute pointing and the host cursor.
+void lorieOutputPointerCapture(LorieConnection*, uint32_t output, uint32_t window, bool captured);
+// Finite motion of a captured output, normalized to its content like pointer coordinates;
+// the X server scales it to root pixels and applies pointer acceleration.
+void lorieOutputRelative(LorieConnection*, uint32_t output, uint32_t window, float dx, float dy);
 // Fractional wheel units, positive right/down; the X server emulates core wheel buttons.
 void lorieOutputScroll(LorieConnection*, uint32_t output, uint32_t window, float x, float y, float horizontal, float vertical);
 typedef enum { LORIE_TOUCH_BEGIN, LORIE_TOUCH_UPDATE, LORIE_TOUCH_END } LorieTouchPhase;

@@ -88,5 +88,16 @@ int main() {
     assert(commands[24].viewport.left == 3840 && commands[24].viewport.bottom == 2296 && commands[24].down);
     lorieOutputMonitor(owner, 9, {}, false);
     assert(count == 26 && commands[25].viewport.right == 0 && !commands[25].down);
+    lorieOutputPointerCapture(owner, 9, 0, true);
+    assert(commands[26].operation == LORIE_OUTPUT_CAPTURE && commands[26].output == 9 && commands[26].down);
+    lorieOutputRelative(owner, 9, 0, .25f, -.5f);
+    assert(commands[27].operation == LORIE_OUTPUT_RELATIVE && commands[27].output == 9);
+    assert(commands[27].horizontal == .25f && commands[27].vertical == -.5f);
+    lorieOutputRelative(owner, 9, 0, 3, -3);
+    assert(commands[28].horizontal == 1 && commands[28].vertical == -1);
+    lorieOutputRelative(owner, 9, 0, 0, 0);
+    lorieOutputRelative(owner, 9, 0, NAN, 1);
+    lorieOutputPointerCapture(owner, 9, 0, false);
+    assert(count == 30 && commands[29].operation == LORIE_OUTPUT_CAPTURE && !commands[29].down);
     puts("Semantic output commands preserve ordering, IDs, coordinates and state acknowledgements");
 }

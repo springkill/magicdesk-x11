@@ -43,6 +43,18 @@ void lorieOutputPointer(LorieConnection* c, uint32_t output, uint32_t window, fl
     if (!std::isfinite(x) || !std::isfinite(y)) return;
     send(c, LORIE_OUTPUT_POINTER, output, window, coordinate(x), coordinate(y), button, down);
 }
+void lorieOutputPointerCapture(LorieConnection* c, uint32_t output, uint32_t window, bool captured) {
+    send(c, LORIE_OUTPUT_CAPTURE, output, window, 0, 0, 0, captured);
+}
+void lorieOutputRelative(LorieConnection* c, uint32_t output, uint32_t window, float dx, float dy) {
+    if (!std::isfinite(dx) || !std::isfinite(dy) || (dx == 0 && dy == 0)) return;
+    LorieOutputCommand command{};
+    command.operation = LORIE_OUTPUT_RELATIVE; command.output = output; command.window = window;
+    // One event never spans more than its content; a larger value is not a mouse motion.
+    command.horizontal = std::clamp(dx, -1.f, 1.f);
+    command.vertical = std::clamp(dy, -1.f, 1.f);
+    lorieSendOutputCommand(c, &command);
+}
 void lorieOutputScroll(LorieConnection* c, uint32_t output, uint32_t window, float x, float y, float horizontal, float vertical) {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(horizontal) || !std::isfinite(vertical)) return;
     LorieOutputCommand command{};
