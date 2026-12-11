@@ -411,6 +411,14 @@ void lorieCursorSoftware(Bool on) {
     lorieSoftwareCursor = on;
     DeviceIntPtr pointer = inputInfo.pointer;
     if (!lorieSoftwareSprite || !pScreenPtr || !pointer) return;
+    if (on) {
+        // A flip makes a client buffer the root's pixmap. misprite would draw into it and the
+        // client's next frame would carry a stale sprite, so the screen pixmap returns first.
+        present_screen_priv_ptr present = present_screen_priv(pScreenPtr);
+        WindowPtr flipped = !present ? NULL
+                : present->flip_pending ? present->flip_pending->window : present->flip_window;
+        if (flipped && present->check_flip_window) present->check_flip_window(flipped);
+    }
     int x, y;
     miPointerGetPosition(pointer, &x, &y);
     lorieSoftwareSprite->SetCursor(pointer, pScreenPtr, on ? lorieSpriteCursor : NullCursor, x, y);
@@ -1179,9 +1187,14 @@ void lorieGpuCopyAck(PixmapPtr pixmap, void *dst_buffer) {
         LorieBuffer_release((LorieBuffer *) dst_buffer);
 }
 
+static Bool loriePresentCheckFlip(__unused RRCrtcPtr crtc, __unused WindowPtr window,
+        __unused PixmapPtr pixmap, __unused Bool sync_flip) {
+    return !lorieSoftwareCursor;
+}
+
 Bool loriePresentFlip(__unused RRCrtcPtr crtc, __unused uint64_t event_id, __unused uint64_t target_msc, PixmapPtr pixmap, __unused Bool sync_flip) {
     LoriePixmapPriv* priv = (LoriePixmapPriv*) exaGetPixmapDriverPrivate(pixmap);
-    if (!priv || !priv->buffer || priv->mem || !loriePresentSizeMatches(pvfb->root.width,
+    if (lorieSoftwareCursor || !priv || !priv->buffer || priv->mem || !loriePresentSizeMatches(pvfb->root.width,
             pvfb->root.height, pixmap->drawable.width, pixmap->drawable.height))
         return FALSE;
 
@@ -1220,10 +1233,9 @@ static struct present_screen_info loriePresentInfo = {
         .get_ust_msc = loriePresentGetUstMsc,
         .queue_vblank = loriePresentQueueVblank,
         .abort_vblank = loriePresentAbortVblank,
-        // check_flip is called only in present_check_flip_window during window reconfiguration.
-        // The function should tell if pixmap can be used for flipping window.
-        // Since there are no other drivers involved here we assume it always fits.
-        .check_flip = TrueNoop,
+        // No other driver is involved, so a pixmap always fits; only the software cursor
+        // (drawn into whatever pixmap the root uses) forbids flipping, as in modesetting.
+        .check_flip = loriePresentCheckFlip,
         .flip = loriePresentFlip,
         .after_flip = loriePresentAfterFlip,
         .unflip = loriePresentUnflip,

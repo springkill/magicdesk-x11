@@ -428,7 +428,10 @@ accelerated by the X server; the coordinates of its pointer and scroll events
 are ignored, so buttons and the wheel act at the current pointer. Releasing
 the capture, the output or its window returns the pointer to absolute host
 input and the host cursor. misprite stays installed and draws nothing while no
-output is captured.
+output is captured. While it draws, Present does not flip: a flip would make a
+client buffer the root's pixmap, and the cursor drawn there would reappear as a
+stale copy in that client's later frames. Capture first returns a flipped
+screen to its own pixmap.
 
 `examples/content-window.c` is a GTK clipboard/XDND fixture for text, HTML, PNG
 and files, including a 700,000-byte INCR text selection. Build it with
