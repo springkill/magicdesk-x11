@@ -393,6 +393,10 @@ while unused. Each monitor's frames carry its rectangle as the viewport and its
 own size as the frame size; pointer coordinates map onto that rectangle. An
 empty rectangle, or releasing the output, removes the monitor. When the last
 monitor goes, the remaining whole-screen outputs propose their sizes again.
+The host owns this layout: while monitors are active, a client's RandR request
+succeeds only if it keeps a monitor's CRTC, output, position and size, and clients
+cannot resize the root. A guest display manager restoring a saved layout therefore
+fails instead of moving monitors away from the displays that show them.
 At most four monitors are supported, each within 16384 pixels.
 `examples/monitor-layout-test.c` checks the bounds and millimetre arithmetic,
 and `output-input-test.c` checks monitor input mapping.

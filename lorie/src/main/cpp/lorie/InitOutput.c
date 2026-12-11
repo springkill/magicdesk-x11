@@ -545,10 +545,17 @@ static int lorieSetPixmapVisitWindow(WindowPtr window, void *data) {
 // Slot 0 of the monitor layout: RandR's first CRTC and output.
 static RRCrtcPtr rootCrtc;
 static RROutputPtr rootOutput;
+// Set while the host's monitor layout resizes the root; clients cannot resize an extended root.
+static Bool monitorsResizing;
+static Bool lorieMonitorRequest(RRCrtcPtr crtc, RRModePtr mode, int x, int y, Rotation rotation,
+        int numOutput, RROutputPtr* outputs);
 
 static Bool lorieRRScreenSetSize(ScreenPtr pScreen, CARD16 width, CARD16 height, unused CARD32 mmWidth, unused CARD32 mmHeight) {
     PixmapPtr oldPixmap, newPixmap;
     BoxRec box = { 0, 0, width, height };
+
+    if (lorieMonitorsActive() && !monitorsResizing && (width != pScreen->width || height != pScreen->height))
+        return FALSE;
 
     // Drain all pending vblanks.
     loriePerformVblanks();
@@ -605,6 +612,8 @@ static Bool lorieRRScreenSetSize(ScreenPtr pScreen, CARD16 width, CARD16 height,
 
 static Bool lorieRRCrtcSet(unused ScreenPtr pScreen, RRCrtcPtr crtc, RRModePtr mode, int x, int y,
                Rotation rotation, int numOutput, RROutputPtr *outputs) {
+    if (lorieMonitorsActive() && !lorieMonitorRequest(crtc, mode, x, y, rotation, numOutput, outputs))
+        return FALSE;
     return (crtc && mode) ? RRCrtcNotify(crtc, mode, x, y, rotation, NULL, numOutput, outputs) : FALSE;
 }
 
@@ -790,6 +799,18 @@ static Bool lorieMonitorSlot(ScreenPtr screen, unsigned index) {
     return TRUE;
 }
 
+// A guest display manager may restore its own saved layout; the host's arrangement wins, so only
+// a request that keeps a monitor's CRTC, output and rectangle succeeds.
+static Bool lorieMonitorRequest(RRCrtcPtr crtc, RRModePtr mode, int x, int y, Rotation rotation,
+        int numOutput, RROutputPtr* outputs) {
+    for (unsigned i = 0; i < monitorCount; i++) {
+        if (monitorCrtcs[i] != crtc) continue;
+        return mode && rotation == RR_Rotate_0 && numOutput == 1 && outputs[0] == monitorOutputs[i]
+                && lorieMonitorKeeps(monitorRects[i], x, y, mode->mode.width, mode->mode.height);
+    }
+    return FALSE;
+}
+
 static void lorieMonitorPrimary(rrScrPrivPtr priv, RROutputPtr output) {
     if (priv->primaryOutput == output) return;
     if (priv->primaryOutput) RROutputChanged(priv->primaryOutput, 0);
@@ -836,9 +857,12 @@ void lorieApplyMonitors(void) {
         }
         RROutputSetPhysicalSize(rootOutput, screen->mmWidth, screen->mmHeight);
     }
-    if (width != screen->width || height != screen->height)
+    if (width != screen->width || height != screen->height) {
+        monitorsResizing = TRUE;
         RRScreenSizeSet(screen, width, height, lorieMonitorMillimetres(width, monitorResolution),
                 lorieMonitorMillimetres(height, monitorResolution));
+        monitorsResizing = FALSE;
+    }
     RRTellChanged(screen);
 }
 

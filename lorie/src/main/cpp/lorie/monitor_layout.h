@@ -32,6 +32,13 @@ static inline bool lorieMonitorBounds(const LorieShellRect* monitors, unsigned c
     return found;
 }
 
+// The host owns an extended root's layout: a client's CRTC request is accepted only when it
+// keeps the monitor's assigned position and size.
+static inline bool lorieMonitorKeeps(LorieShellRect monitor, int x, int y, int width, int height) {
+    return x == monitor.left && y == monitor.top
+            && width == monitor.right - monitor.left && height == monitor.bottom - monitor.top;
+}
+
 // Monitor sizes in millimetres at the server's single DPI.
 static inline int lorieMonitorMillimetres(int pixels, int dpi) {
     int value = dpi > 0 ? (int)(pixels * 25.4 / dpi + .5) : 0;

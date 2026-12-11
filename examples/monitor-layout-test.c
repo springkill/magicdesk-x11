@@ -28,6 +28,11 @@ int main(void) {
     assert(lorieOutputAxis(10000, side.left, side.right - side.left) == 6239);
     assert(lorieOutputAxis(5000, side.top, side.bottom - side.top) == 600 + 847);
 
+    // A guest display manager restoring its own layout cannot move or resize a monitor.
+    assert(lorieMonitorKeeps(side, 3840, 600, 2400, 1696));
+    assert(!lorieMonitorKeeps(side, 0, 0, 2400, 1696));
+    assert(!lorieMonitorKeeps(side, 3840, 600, 3840, 2160));
+
     assert(lorieMonitorMillimetres(3840, 192) == 508);
     assert(lorieMonitorMillimetres(1, 1536) == 1);
     assert(lorieMonitorMillimetres(100, 0) == 1);
